@@ -133,6 +133,9 @@ extern "C" {
 	pub fn ccadical_active(slv: *mut CCaDiCaL) -> i64;
 	/// CaDiCaL implementation of `ipasir_add`.
 	pub fn ccadical_add(slv: *mut CCaDiCaL, lit: i32);
+	/// C binding to the (prototype) `add_and_propagate_observed_var` function,
+	/// used for lemma lifting.
+	pub fn ccadical_add_and_propagate_observed_var(slv: *mut CCaDiCaL, lit: i32);
 	/// C binding to the IPASIR-UP `add_observed_var` function.
 	pub fn ccadical_add_observed_var(slv: *mut CCaDiCaL, var: i32);
 	/// CaDiCaL implementation of `ipasir_assume`.

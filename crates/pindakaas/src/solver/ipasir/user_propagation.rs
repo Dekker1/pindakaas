@@ -9,6 +9,7 @@ use std::{
 	ffi::c_void,
 	fmt,
 	marker::PhantomData,
+	mem,
 	num::NonZeroI32,
 	ptr,
 	rc::Rc,
@@ -72,6 +73,13 @@ pub(crate) struct IpasirPropagator {
 	explaining: Option<Lit>,
 	/// Whether an external clause is currently being yielded from `clause`.
 	clause_active: bool,
+	/// Whether the propagator is currently asked to explain a propagation.
+	in_explanation: bool,
+	/// Assignments that the solver reported while the propagator was asked to
+	/// explain a propagation. The solver can report these when the propagator
+	/// introduces a literal for the explanation. They are passed on to the
+	/// propagator once the explanation is complete.
+	deferred_assignments: Vec<Lit>,
 }
 
 /// Helper trait that allows abstraction over different [`IpasirStore`] generics
@@ -123,6 +131,11 @@ struct IpasirSolvingActions<Impl> {
 /// [`IpasirStore`] with `UP = 1`, then [`PropagatingSolver`] is implemented
 /// automatically.
 pub(crate) trait IpasirUserPropagationMethods {
+	/// Observe a new variable and assign the given literal of it while an
+	/// earlier propagation is explained, if the solver supports this.
+	const IPASIR_ADD_AND_PROPAGATE_OBSERVED_VAR: Option<
+		unsafe extern "C" fn(slv: *mut c_void, lit: i32),
+	> = None;
 	const IPASIR_ADD_OBSERVED_VAR: unsafe extern "C" fn(slv: *mut c_void, lit: i32);
 	const IPASIR_CONNECT_EXTERNAL_PROPAGATOR: unsafe extern "C" fn(
 		slv: *mut c_void,
@@ -304,6 +317,16 @@ impl<Impl: IpasirUserPropagationMethods + IpasirLiteralMethods> SolvingActions
 		unsafe { Impl::IPASIR_IS_DECISION(self.ptr, lit.into()) }
 	}
 
+	fn new_lifted_lit(&mut self, positive: bool) -> Option<Lit> {
+		let add_and_propagate = Impl::IPASIR_ADD_AND_PROPAGATE_OBSERVED_VAR?;
+		let var = Impl::IPASIR_NEW_VAR(self.ptr, self.vars);
+		let lit = if positive { var } else { -var };
+		// SAFETY: Valid solver pointer; the variable is new and has not been
+		// observed.
+		unsafe { add_and_propagate(self.ptr, lit) };
+		Some(Lit(NonZeroI32::new(lit).unwrap()))
+	}
+
 	fn new_observed_var(&mut self) -> Var {
 		let var = Impl::IPASIR_NEW_VAR(self.ptr, self.vars);
 		// SAFETY: Valid solver pointer; backend honours IPASIR-UP.
@@ -354,6 +377,12 @@ impl<
 		propagated_lit: i32,
 	) -> i32 {
 		let store = &mut *(store as *mut IpasirStoreInner<VarStore, LRN, TRM, 1>);
+		let vars: *mut VarStore = &mut store.vars;
+		let mut slv = IpasirSolvingActions::<Impl> {
+			ptr: store.ptr,
+			vars: vars as *mut c_void,
+			_methods: PhantomData,
+		};
 		let prop = store.propagator.some_mut();
 		let lit = Lit(NonZeroI32::new(propagated_lit).unwrap());
 		// A reason and an external clause share `clause` and are never yielded
@@ -362,9 +391,15 @@ impl<
 
 		if prop.explaining != Some(lit) {
 			prop.clause.clear();
+			prop.in_explanation = true;
 			prop.with_propagator_and_clause::<P, _>(|propagator, clause| {
-				propagator.explain_propagation(lit, ClauseBuilder::new(clause));
+				propagator.explain_propagation(&mut slv, lit, ClauseBuilder::new(clause));
 			});
+			prop.in_explanation = false;
+			if !prop.deferred_assignments.is_empty() {
+				let lits = mem::take(&mut prop.deferred_assignments);
+				prop.borrow_propagator_mut::<P>().notify_assignment(&lits);
+			}
 			debug_assert!(
 				prop.clause.contains(&lit),
 				"the reason clause must contain the propagated literal"
@@ -474,11 +509,14 @@ impl<
 			// SAFETY: `lits` points to `len` nonzero i32s supplied by the
 			// solver; `Lit` is transparent over NonZeroI32.
 			let lits = unsafe { slice::from_raw_parts(lits as *mut Lit, len) };
-			store
-				.propagator
-				.some_ref()
-				.borrow_propagator_mut::<P>()
-				.notify_assignment(lits);
+			let prop = store.propagator.some_mut();
+			if prop.in_explanation {
+				// The propagator is in use: report the assignments once the
+				// explanation is complete.
+				prop.deferred_assignments.extend_from_slice(lits);
+				return;
+			}
+			prop.borrow_propagator_mut::<P>().notify_assignment(lits);
 		};
 	}
 

@@ -7,7 +7,7 @@ use std::path::Path;
 fn main() {
 	assert_eq!(
 		include_str!("vendor/cadical/VERSION").trim(),
-		"3.1.1-dev",
+		"3.1.1-ll",
 		"unexpected version of CaDiCaL detected"
 	);
 

@@ -23,7 +23,8 @@ use pindakaas_cadical::{
 };
 #[cfg(feature = "external-propagation")]
 use pindakaas_cadical::{
-	ccadical_add_observed_var, ccadical_connect_external_propagator, ccadical_copy_with_propagator,
+	ccadical_add_and_propagate_observed_var, ccadical_add_observed_var,
+	ccadical_connect_external_propagator, ccadical_copy_with_propagator,
 	ccadical_disconnect_external_propagator, ccadical_force_backtrack, ccadical_is_decision,
 	ccadical_remove_observed_var, ccadical_reset_observed_vars, ccadical_set_fixed_listener,
 	CExternalPropagator,
@@ -474,6 +475,9 @@ impl IpasirTermCallbackMethod for Cadical {
 
 #[cfg(feature = "external-propagation")]
 impl IpasirUserPropagationMethods for Cadical {
+	const IPASIR_ADD_AND_PROPAGATE_OBSERVED_VAR: Option<
+		unsafe extern "C" fn(slv: *mut c_void, lit: i32),
+	> = Some(ccadical_add_and_propagate_observed_var);
 	const IPASIR_ADD_OBSERVED_VAR: unsafe extern "C" fn(slv: *mut c_void, lit: i32) =
 		ccadical_add_observed_var;
 	const IPASIR_CONNECT_EXTERNAL_PROPAGATOR: unsafe extern "C" fn(

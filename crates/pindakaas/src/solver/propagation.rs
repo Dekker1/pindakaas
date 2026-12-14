@@ -175,7 +175,16 @@ pub trait Propagator {
 	/// an implication `(p_1 ∧ … ∧ p_n) → propagated_lit` with premises `p_i`
 	/// that currently hold and imply `propagated_lit`, which would be expressed
 	/// as the clause `(¬p_1 ∨ … ∨ ¬p_n ∨ propagated_lit)`.
-	fn explain_propagation(&mut self, propagated_lit: Lit, clause: ClauseBuilder<'_>) {
+	///
+	/// The propagator can use [`SolvingActions::new_lifted_lit`] to introduce
+	/// literals for the explanation that the solver did not know before.
+	fn explain_propagation(
+		&mut self,
+		slv: &mut dyn SolvingActions,
+		propagated_lit: Lit,
+		clause: ClauseBuilder<'_>,
+	) {
+		let _ = slv;
 		let _ = propagated_lit;
 		let _ = clause;
 	}
@@ -285,6 +294,30 @@ pub trait SolvingActions {
 
 	/// Add a new observed variable to the solver.
 	fn new_observed_var(&mut self) -> Var;
+
+	/// Add a new observed variable to the solver while an earlier propagation
+	/// is explained in [`Propagator::explain_propagation`], and return the
+	/// literal of that variable that the solver has assigned to be true.
+	///
+	/// The literal is placed right before the literal that is being explained,
+	/// so that it can be used in the reason clause. The solver will ask the
+	/// propagator to explain the returned literal in turn, using
+	/// [`Propagator::explain_propagation`].
+	///
+	/// When `positive` is `true`, the returned literal is the positive literal
+	/// of the new variable, otherwise it is the negative literal.
+	///
+	/// Returns `None` if the solver does not support the introduction of
+	/// literals during explanation.
+	///
+	/// # Warning
+	///
+	/// This relies on a prototype in the solver. It must only be used while
+	/// the solver analyses a conflict.
+	fn new_lifted_lit(&mut self, positive: bool) -> Option<Lit> {
+		let _ = positive;
+		None
+	}
 
 	/// Set the default decision phase of a variable to the given [`Lit`].
 	fn phase(&mut self, lit: Lit);
